@@ -5,8 +5,12 @@ Tests rate limiting, input validation, and action authorization.
 Blueprint Alignment: Section 3.5 (Security)
 """
 
-import pytest
+from ipaddress import ip_network
 
+import pytest
+from starlette.requests import Request
+
+from src.middleware import security
 from src.middleware.security import (
     RateLimiter,
     GameActionRequest,
@@ -43,6 +47,41 @@ class TestRateLimiter:
         limiter.is_allowed("c1")
         limiter.is_allowed("c1")
         assert limiter.get_remaining("c1") == 3
+
+
+class TestGetClientIp:
+
+    @staticmethod
+    def _ip(monkeypatch, peer, trusted, *forwarded):
+        monkeypatch.setattr(security, "TRUSTED_PROXIES", [ip_network(n) for n in trusted])
+        headers = [(b"x-forwarded-for", value.encode()) for value in forwarded]
+        return security.get_client_ip(
+            Request({"type": "http", "client": (peer, 1234), "headers": headers})
+        )
+
+    def test_header_ignored_without_trusted_proxy(self, monkeypatch):
+        assert self._ip(monkeypatch, "203.0.113.9", [], "1.1.1.1") == "203.0.113.9"
+
+    def test_forged_entry_ignored_behind_proxy(self, monkeypatch):
+        for forged in ("1.1.1.1", "2.2.2.2"):
+            assert self._ip(
+                monkeypatch, "10.0.0.5", ["10.0.0.0/8"], f"{forged}, 203.0.113.9"
+            ) == "203.0.113.9"
+
+    def test_forged_separate_header_ignored(self, monkeypatch):
+        assert self._ip(
+            monkeypatch, "10.0.0.5", ["10.0.0.0/8"], "1.1.1.1", "203.0.113.9"
+        ) == "203.0.113.9"
+
+    def test_trusted_hops_skipped(self, monkeypatch):
+        assert self._ip(
+            monkeypatch, "10.0.0.5", ["10.0.0.0/8"], "203.0.113.9, 10.0.0.7"
+        ) == "203.0.113.9"
+
+    def test_two_users_behind_proxy_are_separate(self, monkeypatch):
+        a = self._ip(monkeypatch, "10.0.0.5", ["10.0.0.0/8"], "203.0.113.9")
+        b = self._ip(monkeypatch, "10.0.0.5", ["10.0.0.0/8"], "203.0.113.10")
+        assert a != b
 
 
 class TestGameActionRequestValidation:
