@@ -8,6 +8,7 @@ Blueprint Alignment: Section 3.5 (Security)
 import os
 import time
 import logging
+from ipaddress import ip_address, ip_network
 from typing import Dict, Any, Optional, Set
 from collections import defaultdict
 
@@ -62,12 +63,14 @@ class RateLimiter:
 game_action_limiter = RateLimiter(max_requests=100, window_seconds=60)
 ai_decide_limiter = RateLimiter(max_requests=200, window_seconds=60)
 
-# Security Configuration
-# IPs of trusted proxies (e.g., Cloudflare, Nginx, etc.)
-# Can be configured via TRUSTED_PROXIES environment variable (comma-separated)
-TRUSTED_PROXIES: Set[str] = set(
-    ip.strip() for ip in os.getenv("TRUSTED_PROXIES", "").split(",") if ip.strip()
-)
+# Trusted reverse proxies: comma-separated IPs or CIDR ranges in TRUSTED_PROXIES.
+# X-Forwarded-For is ignored unless the direct peer is one of them. When the app runs
+# behind a proxy this must be set: otherwise all users share the proxy's one bucket.
+TRUSTED_PROXIES = [
+    ip_network(p.strip(), strict=False)
+    for p in os.getenv("TRUSTED_PROXIES", "").split(",")
+    if p.strip()
+]
 
 
 # --- Input Validation ---
@@ -154,15 +157,28 @@ class ActionAuthorizer:
             )
 
 
+def _is_trusted_proxy(host: str) -> bool:
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    return any(address in network for network in TRUSTED_PROXIES)
+
+
 def get_client_ip(request: Request) -> str:
     """
-    Extract client IP from request.
-    Only trusts X-Forwarded-For if the request comes from a trusted proxy.
+    Client IP for rate limiting.
+
+    A proxy appends the address it saw, so X-Forwarded-For is read from the right,
+    skipping trusted proxies. Entries further left are written by the client.
     """
     client_host = request.client.host if request.client else "unknown"
-    forwarded = request.headers.get("X-Forwarded-For")
+    if not _is_trusted_proxy(client_host):
+        return client_host
 
-    if forwarded and client_host in TRUSTED_PROXIES:
-        return forwarded.split(",")[0].strip()
-
+    forwarded = ",".join(request.headers.getlist("X-Forwarded-For"))
+    for hop in reversed(forwarded.split(",")):
+        hop = hop.strip()
+        if hop and not _is_trusted_proxy(hop):
+            return hop
     return client_host
