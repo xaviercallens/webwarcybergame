@@ -164,14 +164,14 @@ class TestFullEvaluation:
 class TestBenchmarkGenerators:
 
     def test_generate_scenarios(self):
-        scenarios = generate_benchmark_scenarios(num_scenarios=10)
+        scenarios = generate_benchmark_scenarios(num_scenarios=10, num_nodes=8)
         assert len(scenarios) == 10
         for s in scenarios:
-            assert "difficulty" in s
+            assert s["difficulty"] is None
             assert "compromised_nodes" in s
             assert "attack_paths" in s
             assert "next_target" in s
-            assert s["num_nodes"] in (5, 10, 20)
+            assert s["num_nodes"] == 8
 
     def test_generate_scenarios_zero(self):
         scenarios = generate_benchmark_scenarios(num_scenarios=0)
@@ -204,7 +204,9 @@ class TestBenchmarkGenerators:
         assert scenarios[0]["num_nodes"] == 20
 
     def test_generate_scenarios_constraints(self):
-        scenarios = generate_benchmark_scenarios(num_scenarios=50)
+        scenarios = generate_benchmark_scenarios(
+            num_scenarios=50, difficulty_levels=["easy", "medium", "hard"]
+        )
         for s in scenarios:
             comp_nodes = s["compromised_nodes"]
             next_target = s["next_target"]
