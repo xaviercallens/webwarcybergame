@@ -230,21 +230,40 @@ class SPOEEvaluator:
 def generate_benchmark_scenarios(
     num_scenarios: int = 20,
     num_nodes: int = 10,
+    difficulty_levels: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Generate benchmark scenarios for S-POE evaluation.
 
     Args:
         num_scenarios: Number of scenarios to generate
-        num_nodes: Nodes per scenario
+        num_nodes: Nodes per scenario, used when difficulty_levels is not given
+        difficulty_levels: If given, each scenario draws one of these
+            ("easy", "medium", "hard") and takes its number of nodes from it
 
     Returns:
         List of scenario dicts
     """
+    if num_scenarios < 0:
+        raise ValueError("num_scenarios cannot be negative")
+
+    if difficulty_levels is not None and not difficulty_levels:
+        raise ValueError("difficulty_levels cannot be empty")
+
+    difficulty_to_nodes = {"easy": 5, "medium": 10, "hard": 20}
+    for diff in difficulty_levels or []:
+        if diff not in difficulty_to_nodes:
+            raise ValueError(f"Invalid difficulty level: '{diff}'. Must be one of {list(difficulty_to_nodes)}")
+
     scenarios = []
 
     for i in range(num_scenarios):
         rng = np.random.RandomState(seed=i)
+
+        difficulty = None
+        if difficulty_levels is not None:
+            difficulty = str(rng.choice(difficulty_levels))
+            num_nodes = difficulty_to_nodes[difficulty]
 
         # Random compromised nodes
         n_compromised = rng.randint(1, max(2, num_nodes // 3))
@@ -265,6 +284,7 @@ def generate_benchmark_scenarios(
 
         scenarios.append({
             "id": i,
+            "difficulty": difficulty,
             "num_nodes": num_nodes,
             "compromised_nodes": compromised,
             "attack_paths": paths,
